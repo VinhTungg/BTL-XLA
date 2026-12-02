@@ -8,6 +8,7 @@ truy xuất context hai giai đoạn. Phạm vi hiện tại: **CIFAR-100 và Ca
 
 | Công việc | Tài liệu |
 |---|---|
+| **Chạy Demo trực quan 5 bước cho Two-Stage Improved v2 (Pets & Caltech-101)** | [Hướng dẫn Demo v2](docs/V2_DEMO_GUIDE.md) |
 | Chạy demo Caltech-101 với ảnh nguồn rõ hơn | [Hướng dẫn Caltech](docs/CALTECH101_DEMO_GUIDE.md) |
 | Chạy demo CIFAR-100 | [Hướng dẫn showcase](docs/SHOWCASE_GUIDE.md) |
 | Dựng slide và luyện nói | [Kịch bản 15 slide, demo và hỏi đáp](docs/SLIDE_SCRIPT.md) |

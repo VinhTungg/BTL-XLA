@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import math
 
 import torch
 from torch import Tensor, nn
@@ -126,6 +127,7 @@ class TinyPatchTokenTaskNetwork(nn.Module):
         query: Tensor,
         context: Tensor | None = None,
         context_proxy: Tensor | None = None,
+        context_patch_proxy: Tensor | None = None,
     ) -> Tensor:
         query_tokens = self._patch_tokens(query)
         patch_count = query_tokens.shape[1]
@@ -151,6 +153,12 @@ class TinyPatchTokenTaskNetwork(nn.Module):
                         "context_proxy must have shape [batch, embedding_dim]"
                     )
                 context_tokens = context_tokens + context_proxy.unsqueeze(1)
+            if context_patch_proxy is not None:
+                if context_patch_proxy.shape != context_tokens.shape:
+                    raise ValueError(
+                        "context_patch_proxy must match context_tokens shape [batch, patches, embedding_dim]"
+                    )
+                context_tokens = context_tokens + context_patch_proxy.to(context_tokens.dtype)
             token_parts.append(context_tokens)
 
         tokens = torch.cat(token_parts, dim=1)
@@ -196,10 +204,11 @@ class DINOv3PatchTokenTaskNetwork(nn.Module):
         query: Tensor,
         context: Tensor | None,
         context_proxy: Tensor | None,
+        context_patch_proxy: Tensor | None = None,
     ) -> Tensor:
         if context is not None and context.shape != query.shape:
             raise ValueError("context must have the same [batch, channels, height, width] shape as query")
-        if context is None and context_proxy is not None:
+        if context is None and (context_proxy is not None or context_patch_proxy is not None):
             raise ValueError("context_proxy requires a context image")
         model = self.backbone
         query_patches = model.patch_embed(query)
@@ -217,6 +226,12 @@ class DINOv3PatchTokenTaskNetwork(nn.Module):
                         "context_proxy must have shape [batch, embedding_dim]"
                     )
                 context_tokens = context_tokens + context_proxy.unsqueeze(1)
+            if context_patch_proxy is not None:
+                if context_patch_proxy.shape != context_tokens.shape:
+                    raise ValueError(
+                        "context_patch_proxy must match context_tokens shape [batch, patches, embedding_dim]"
+                    )
+                context_tokens = context_tokens + context_patch_proxy.to(context_tokens.dtype)
             query_tokens = torch.cat((query_tokens, context_tokens), dim=1)
             if rope is not None:
                 rope = torch.cat((rope, rope), dim=0)
@@ -231,8 +246,9 @@ class DINOv3PatchTokenTaskNetwork(nn.Module):
         query: Tensor,
         context: Tensor | None = None,
         context_proxy: Tensor | None = None,
+        context_patch_proxy: Tensor | None = None,
     ) -> Tensor:
-        tokens = self._forward_tokens(query, context, context_proxy)
+        tokens = self._forward_tokens(query, context, context_proxy, context_patch_proxy)
         features = self.backbone.head_drop(self.backbone.fc_norm(tokens[:, 0]))
         return self.head(features)
 
@@ -288,20 +304,62 @@ def create_task_network(
 
 
 class TaskAlignedSelector(nn.Module):
-    """Learn task utility with the raw dot product from Eq. (1)."""
+    """Learn task utility with raw dot product (Eq. 1) or scaled cosine similarity."""
 
     def __init__(
         self,
         encoder: nn.Module,
         temperature: float = 0.1,
         detach_candidate_embeddings: bool = False,
+        scoring_mode: str = "dot",
+        init_logit_scale: float = 10.0,
+        use_residual_prior: bool = False,
+        init_frozen_weight: float = 5.0,
     ) -> None:
         super().__init__()
         if temperature <= 0:
             raise ValueError("temperature must be positive")
+        if scoring_mode not in {"dot", "cosine"}:
+            raise ValueError(f"Unsupported scoring_mode: {scoring_mode}")
+        if init_logit_scale <= 0:
+            raise ValueError("init_logit_scale must be positive")
         self.encoder = encoder
         self.temperature = temperature
         self.detach_candidate_embeddings = detach_candidate_embeddings
+        self.scoring_mode = scoring_mode
+        if scoring_mode == "cosine":
+            self.logit_scale = nn.Parameter(torch.tensor(math.log(init_logit_scale), dtype=torch.float32))
+        else:
+            self.register_parameter("logit_scale", None)
+        if use_residual_prior:
+            self.frozen_prior_weight = nn.Parameter(torch.tensor(float(init_frozen_weight), dtype=torch.float32))
+        else:
+            self.register_parameter("frozen_prior_weight", None)
+
+    def _compute_scores(
+        self,
+        query_embedding: Tensor,
+        candidate_embedding: Tensor,
+        frozen_prior: Tensor | None = None,
+    ) -> Tensor:
+        if self.scoring_mode == "cosine":
+            q = F.normalize(query_embedding.float(), dim=-1)
+            c = F.normalize(candidate_embedding.float(), dim=-1)
+            scale = self.logit_scale.exp().clamp(1.0, 100.0)
+            if c.ndim == 2:
+                scores = torch.matmul(q, c.T) * scale
+            else:
+                scores = torch.einsum("bd,bnd->bn", q, c) * scale
+            if frozen_prior is not None and self.frozen_prior_weight is not None:
+                scores = scores + self.frozen_prior_weight.clamp(0.0, 50.0) * frozen_prior.float()
+            return scores.to(query_embedding.dtype)
+        if candidate_embedding.ndim == 2:
+            scores = torch.matmul(query_embedding, candidate_embedding.T)
+        else:
+            scores = torch.einsum("bd,bnd->bn", query_embedding, candidate_embedding)
+        if frozen_prior is not None and self.frozen_prior_weight is not None:
+            scores = scores + self.frozen_prior_weight.clamp(0.0, 50.0).to(scores.dtype) * frozen_prior.to(scores.dtype)
+        return scores
 
     def forward(self, query: Tensor, candidates: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         if candidates.ndim != 5 or query.shape[0] != candidates.shape[0]:
@@ -315,7 +373,7 @@ class TaskAlignedSelector(nn.Module):
         else:
             candidate_embedding = self.encoder(flat_candidates)
         candidate_embedding = candidate_embedding.reshape(batch, count, -1)
-        scores = torch.einsum("bd,bnd->bn", query_embedding, candidate_embedding)
+        scores = self._compute_scores(query_embedding, candidate_embedding)
         if self.training:
             weights = F.gumbel_softmax(scores, tau=self.temperature, hard=True, dim=-1)
         else:
@@ -340,13 +398,12 @@ class TaskAlignedSelector(nn.Module):
         query_embedding = self.encoder(query)
         candidate_embedding = candidate_embeddings
         if candidate_embedding.ndim == 2:
-            scores = torch.matmul(query_embedding, candidate_embedding.T)
             count = candidate_embedding.shape[0]
         else:
             if candidate_embedding.shape[0] != query.shape[0]:
                 raise ValueError("per-query candidate bank must match query batch")
-            scores = torch.einsum("bd,bnd->bn", query_embedding, candidate_embedding)
             count = candidate_embedding.shape[1]
+        scores = self._compute_scores(query_embedding, candidate_embedding)
 
         if self.training:
             weights = F.gumbel_softmax(scores, tau=self.temperature, hard=True, dim=-1)
@@ -385,6 +442,10 @@ class TACSModel(nn.Module):
         detach_candidate_embeddings: bool = False,
         encoder: nn.Module | None = None,
         task_network: nn.Module | None = None,
+        selector_scoring_mode: str = "dot",
+        init_logit_scale: float = 10.0,
+        use_residual_prior: bool = False,
+        init_frozen_weight: float = 5.0,
     ) -> None:
         super().__init__()
         selector_encoder = encoder if encoder is not None else TinyVisionEncoder(embedding_dim)
@@ -397,6 +458,10 @@ class TACSModel(nn.Module):
             selector_encoder,
             temperature,
             detach_candidate_embeddings=detach_candidate_embeddings,
+            scoring_mode=selector_scoring_mode,
+            init_logit_scale=init_logit_scale,
+            use_residual_prior=use_residual_prior,
+            init_frozen_weight=init_frozen_weight,
         )
         self.task_network = (
             task_network
