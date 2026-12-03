@@ -157,15 +157,19 @@ class CaltechImages(Dataset):
         return (self.transform(image) if self.transform else image), self.targets[index]
 
 
-def transforms(train=False):
+def transforms(train=False, *, vertical_flip=False):
     from torchvision import transforms as T
-    spatial = [T.RandomResizedCrop(256), T.RandomHorizontalFlip()] if train else [T.Resize((256, 256))]
-    # No vertical flip for this demo protocol; do not call it the paper's full recipe.
+    if train:
+        spatial = [T.RandomResizedCrop(256), T.RandomHorizontalFlip()]
+        if vertical_flip:
+            spatial.append(T.RandomVerticalFlip())
+    else:
+        spatial = [T.Resize((256, 256))]
     return T.Compose([*spatial, T.ToTensor(), T.Normalize((.485,.456,.406),(.229,.224,.225))])
 
 
-def datasets(data_root, inventory, split, *, train_indices=None):
-    training = CaltechImages(data_root, inventory, transforms(True))
+def datasets(data_root, inventory, split, *, train_indices=None, vertical_flip=False):
+    training = CaltechImages(data_root, inventory, transforms(True, vertical_flip=vertical_flip))
     evaluation = CaltechImages(data_root, inventory, transforms(False))
     return (Subset(training, split['query_train'] if train_indices is None else train_indices),
             Subset(evaluation, split['candidate_pool']),

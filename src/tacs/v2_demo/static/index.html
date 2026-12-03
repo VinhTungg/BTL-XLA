@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Two-Stage Improved v2 — Interactive Step-by-Step Pipeline Demo</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">v2</div>
+        <div>
+          <h1 class="brand-title">Two-Stage Improved v2 — Demo Quy Trình Từng Bước</h1>
+          <p class="brand-sub">Exact-ST Patch Grad · Residual Frozen–Selector Cosine · RLOO · LLRD · EMA · Offline Real Checkpoints</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="dataset-switcher" id="datasetSwitcher" role="tablist" aria-label="Chọn bộ dữ liệu"></div>
+        <div class="hardware-pill" id="hardwarePill">Đang kết nối…</div>
+        <button class="btn btn-ghost" id="btnBenchmarkModal" type="button">📊 Kết quả Test đầy đủ</button>
+        <button class="btn btn-ghost" id="btnExportJson" type="button" disabled>⬇ Xuất JSON</button>
+      </div>
+    </header>
+
+    <!-- Control Dock: Curated Cases + Dataset Browser + Upload + Walkthrough Player -->
+    <section class="control-dock">
+      <div class="control-row curated-row">
+        <div class="row-label">Ví dụ chọn lọc (thật):</div>
+        <div class="curated-pills" id="curatedPills"></div>
+      </div>
+
+      <div class="control-row browser-row">
+        <div class="browser-group">
+          <label class="field-label" for="splitSelect">Tập:</label>
+          <select id="splitSelect" class="input-select">
+            <option value="validation">Validation</option>
+            <option value="test">Test độc lập</option>
+          </select>
+
+          <button class="btn btn-sm" id="btnPrevImg" type="button" title="Ảnh trước">←</button>
+          <div class="pos-box">
+            <span>#</span>
+            <input id="posInput" type="number" min="0" value="0" class="input-num" />
+            <span id="posMaxLabel">/ 369</span>
+          </div>
+          <button class="btn btn-sm" id="btnNextImg" type="button" title="Ảnh sau">→</button>
+          <button class="btn btn-sm" id="btnRandomImg" type="button">🎲 Ngẫu nhiên</button>
+
+          <div class="class-jump">
+            <select id="classSelect" class="input-select class-select">
+              <option value="">Lọc theo lớp…</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="browser-group">
+          <label class="btn btn-outline upload-btn">
+            📤 Tải ảnh riêng
+            <input id="fileUpload" type="file" accept="image/*" hidden />
+          </label>
+          <button class="btn btn-primary" id="btnRunPredict" type="button">▶ Chạy suy luận</button>
+        </div>
+      </div>
+
+      <!-- Walkthrough Playback Bar -->
+      <div class="control-row walkthrough-bar">
+        <div class="walkthrough-controls">
+          <button class="btn btn-sm" id="btnStepPrev" type="button">◀ Bước trước</button>
+          <button class="btn btn-accent" id="btnAutoPlay" type="button">▶ Tự động đi từng bước</button>
+          <button class="btn btn-sm" id="btnStepNext" type="button">Bước tiếp ▶</button>
+          <span class="step-indicator" id="stepIndicator">Bước 1 / 5</span>
+        </div>
+
+        <div class="view-mode-toggle" role="group" aria-label="Chế độ hiển thị">
+          <button class="mode-btn active" id="modeFocus" type="button">Tập trung từng bước (Trình chiếu)</button>
+          <button class="mode-btn" id="modeAll" type="button">Xem tất cả 5 bước</button>
+        </div>
+
+        <div class="keyboard-hint">Phím tắt: <code>←</code> <code>→</code> chuyển bước · <code>Space</code> tự chạy</div>
+      </div>
+    </section>
+
+    <!-- 5-Step Interactive Pipeline Stepper -->
+    <nav class="stepper" id="pipelineStepper" aria-label="Quy trình 5 bước của Two-Stage Improved v2">
+      <button class="step-node active" data-step="1" type="button">
+        <div class="step-num">1</div>
+        <div class="step-info">
+          <div class="step-title">Đầu vào Query</div>
+          <div class="step-meta" id="stepperMeta1">Resize 256×256 · 256 patches</div>
+        </div>
+      </button>
+      <div class="step-arrow">→</div>
+
+      <button class="step-node" data-step="2" type="button">
+        <div class="step-num">2</div>
+        <div class="step-info">
+          <div class="step-title">GĐ1 · Lọc Top-32</div>
+          <div class="step-meta" id="stepperMeta2">Frozen DINOv3 Cosine</div>
+        </div>
+      </button>
+      <div class="step-arrow">→</div>
+
+      <button class="step-node step-highlight" data-step="3" type="button">
+        <div class="step-num">3</div>
+        <div class="step-info">
+          <div class="step-title">GĐ2 · v2 Residual Rerank ★</div>
+          <div class="step-meta" id="stepperMeta3">w_frz·cos + scale·sel_cos</div>
+        </div>
+      </button>
+      <div class="step-arrow">→</div>
+
+      <button class="step-node" data-step="4" type="button">
+        <div class="step-num">4</div>
+        <div class="step-info">
+          <div class="step-title">GĐ3 · Patch Fusion</div>
+          <div class="step-meta" id="stepperMeta4">517 tokens · role_v2 EMA</div>
+        </div>
+      </button>
+      <div class="step-arrow">→</div>
+
+      <button class="step-node" data-step="5" type="button">
+        <div class="step-num">5</div>
+        <div class="step-info">
+          <div class="step-title">Dự đoán & Đối chứng</div>
+          <div class="step-meta" id="stepperMeta5">So sánh 5 mô hình thật</div>
+        </div>
+      </button>
+    </nav>
+
+    <!-- Active Step Narration Banner -->
+    <div class="narration-banner" id="narrationBanner">
+      <div class="narration-badge" id="narrationStepTag">BƯỚC 1</div>
+      <div class="narration-text" id="narrationText">Đang khởi tạo dữ liệu demo…</div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-bar hidden" id="loadingBar">
+      <div class="spinner"></div>
+      <span id="loadingText">Đang chạy suy luận trên GPU từ checkpoint thật…</span>
+    </div>
+
+    <!-- Main Step Panels -->
+    <main class="workspace mode-focus" id="workspace">
+
+      <!-- ================================================================ -->
+      <!-- STEP 1: INPUT QUERY & PATCH TOKENIZATION                         -->
+      <!-- ================================================================ -->
+      <section class="step-panel active" data-step="1" id="panelStep1">
+        <div class="panel-header">
+          <div>
+            <span class="pill pill-blue">BƯỚC 1 / 5</span>
+            <h2>Ảnh đầu vào (Query) & Chia Patch Token 16×16</h2>
+          </div>
+          <label class="toggle-check">
+            <input type="checkbox" id="togglePatchGrid" checked />
+            <span>Hiện lưới 16×16 Patch (256 ô)</span>
+          </label>
+        </div>
+
+        <div class="step1-grid">
+          <div class="image-stage">
+            <div class="canvas-frame">
+              <img id="step1QueryImg" alt="Ảnh Query đầu vào" />
+              <canvas id="step1GridCanvas" class="overlay-canvas"></canvas>
+            </div>
+            <div class="image-caption" id="step1Caption"></div>
+          </div>
+
+          <div class="step1-details">
+            <div class="info-card">
+              <h3>Thông tin ảnh đầu vào</h3>
+              <dl class="kv-list" id="step1MetaList"></dl>
+              <div class="warning-box hidden" id="step1ExternalWarn"></div>
+            </div>
+
+            <div class="info-card">
+              <h3>Tiền xử lý chuẩn DINOv3 ViT-S/16</h3>
+              <div class="mini-flow">
+                <div class="flow-chip">Ảnh RGB gốc</div>
+                <span class="flow-sep">→</span>
+                <div class="flow-chip">Resize 256×256</div>
+                <span class="flow-sep">→</span>
+                <div class="flow-chip">Chuẩn hóa ImageNet</div>
+                <span class="flow-sep">→</span>
+                <div class="flow-chip flow-chip-accent">16×16 = 256 Patch Tokens (384-D)</div>
+              </div>
+              <p class="muted-note">
+                Ảnh gốc luôn được giữ nguyên tỷ lệ để người xem quan sát rõ nét; đầu vào mạng được chuẩn hóa giống hệt lúc đánh giá chính thức.
+                Kho ứng viên (candidate pool) hoàn toàn cố định và tách biệt với tập Validation / Test. Không có bất kỳ cập nhật trọng số nào.
+              </p>
+            </div>
+
+            <div class="info-card v2-upgrades-card">
+              <h3>5 nâng cấp cốt lõi của Two-Stage Improved v2</h3>
+              <div class="upgrade-chips">
+                <span class="up-chip"><b>1. Exact-ST Patch Grad:</b> Gumbel-Softmax ngay trong không gian patch</span>
+                <span class="up-chip"><b>2. Residual Cosine Anchor:</b> w_frz·cos_DINO + scale·cos_Sel (triệt hubness)</span>
+                <span class="up-chip"><b>3. RLOO Advantage:</b> Giảm phương sai policy gradient ở microbatch nhỏ</span>
+                <span class="up-chip"><b>4. LLRD (0.75):</b> Giữ đặc trưng DINOv3 tầng sâu khi fine-tune</span>
+                <span class="up-chip"><b>5. Weight EMA (0.99):</b> Làm mượt trọng số, giảm Cross-Entropy mạnh</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- STEP 2: STAGE 1 — FROZEN DINOV3 COARSE RETRIEVAL                 -->
+      <!-- ================================================================ -->
+      <section class="step-panel" data-step="2" id="panelStep2">
+        <div class="panel-header">
+          <div>
+            <span class="pill pill-blue">BƯỚC 2 / 5 · GIAI ĐOẠN 1</span>
+            <h2>Lọc thô Top-32 bằng Frozen DINOv3 (Cosine Retrieval)</h2>
+          </div>
+          <div class="header-stats" id="step2Stats"></div>
+        </div>
+
+        <div class="funnel-strip" id="step2Funnel"></div>
+
+        <div class="gallery-toolbar">
+          <div class="legend-row">
+            <span class="legend-item"><i class="dot dot-emerald"></i> Ảnh được GĐ2 v2 chọn cuối cùng</span>
+            <span class="legend-item"><i class="dot dot-blue"></i> Hạng #1 của GĐ1 (Frozen)</span>
+            <span class="legend-item"><i class="dot dot-green-ring"></i> Cùng lớp với ảnh Query (nếu biết nhãn)</span>
+          </div>
+          <button class="btn btn-sm" id="btnToggleAll32" type="button">Hiện đủ cả 32 ứng viên</button>
+        </div>
+
+        <div class="candidate-grid" id="step2Gallery"></div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- STEP 3: STAGE 2 — V2 RESIDUAL COSINE RERANKING (THE STAR!)       -->
+      <!-- ================================================================ -->
+      <section class="step-panel" data-step="3" id="panelStep3">
+        <div class="panel-header">
+          <div>
+            <span class="pill pill-emerald">BƯỚC 3 / 5 · NÂNG CẤP CỐT LÕI V2</span>
+            <h2>GĐ2: Tái xếp hạng Residual Frozen–Selector Cosine</h2>
+          </div>
+          <div class="header-stats" id="step3Stats"></div>
+        </div>
+
+        <!-- Live Formula Banner -->
+        <div class="formula-card" id="step3FormulaCard">
+          <div class="formula-math">
+            <span class="f-lhs">s<sub>i</sub></span>
+            <span>=</span>
+            <span class="f-term f-frozen">
+              <strong id="valWFrozen">5.08</strong> · cos<sub>Frozen</sub>(q, c<sub>i</sub>)
+            </span>
+            <span>+</span>
+            <span class="f-term f-selector">
+              <strong id="valLogitScale">5.48</strong> · cos<sub>Selector</sub>(q, c<sub>i</sub>)
+            </span>
+          </div>
+          <div class="formula-explain">
+            <div><span class="swatch swatch-blue"></span> <b>Neo Frozen (w<sub>frozen</sub>·cos<sub>DINO</sub>):</b> Giữ ứng viên luôn gần về ngữ nghĩa thị giác, triệt tiêu sụp đổ hubness.</div>
+            <div><span class="swatch swatch-purple"></span> <b>Selector Cosine (scale·cos<sub>Sel</sub>):</b> Đã chuẩn hóa L2 (loại bỏ thiên lệch norm ‖e<sub>c</sub>‖), tinh chỉnh thứ hạng theo tác vụ đã học bằng Exact-ST + RLOO.</div>
+          </div>
+        </div>
+
+        <!-- Stacked Score Decomposition Chart (Top-10 after v2 rerank) -->
+        <div class="sub-card">
+          <div class="sub-card-head">
+            <h3>Phân rã điểm tái xếp hạng v2 (Top-10 sau GĐ2 — xếp từ cao xuống thấp)</h3>
+            <span class="muted-small">Quan sát thanh xanh dương (Neo GĐ1) + thanh tím (Selector v2) tạo nên tổng điểm và sự đảo hạng</span>
+          </div>
+          <div class="decomp-table" id="step3DecompList"></div>
+        </div>
+
+        <!-- Critical Contrast: What did OLD selectors pick? -->
+        <div class="sub-card contrast-card">
+          <div class="sub-card-head">
+            <h3>Đối chiếu trực quan: Cùng ảnh Query này, các Selector cũ chọn ảnh Context nào?</h3>
+            <span class="muted-small">Thấy ngay hiện tượng thiên lệch norm ‖e<sub>c</sub>‖ (Two-Stage gốc) & sụp đổ Hubness (TACS bài báo)</span>
+          </div>
+          <div class="contrast-grid" id="step3ContrastGrid"></div>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- STEP 4: STAGE 3 — PATCH-TOKEN FUSION (ROLE_V2 + EMA)             -->
+      <!-- ================================================================ -->
+      <section class="step-panel" data-step="4" id="panelStep4">
+        <div class="panel-header">
+          <div>
+            <span class="pill pill-purple">BƯỚC 4 / 5 · GIAI ĐOẠN 3</span>
+            <h2>Ghép Patch-Token (role_v2) & Transformer ViT-S/16 (EMA)</h2>
+          </div>
+          <label class="toggle-check">
+            <input type="checkbox" id="togglePatchHeatmap" checked />
+            <span>Hiện bản đồ tương đồng Patch ↔ [CLS] (16×16 thật)</span>
+          </label>
+        </div>
+
+        <!-- Visual Token Fusion Architecture Diagram -->
+        <div class="fusion-stage">
+          <div class="fusion-image-box">
+            <div class="fusion-box-tag tag-blue">QUERY · 256 Patch Tokens</div>
+            <div class="canvas-frame canvas-sm">
+              <img id="step4QueryImg" alt="Query patches" />
+              <canvas id="step4QueryHeat" class="overlay-canvas"></canvas>
+            </div>
+            <div class="fusion-box-foot" id="step4QueryFoot"></div>
+          </div>
+
+          <div class="fusion-op">+</div>
+
+          <div class="fusion-image-box fusion-box-ctx">
+            <div class="fusion-box-tag tag-emerald">CONTEXT v2 · 256 Patch + role_v2</div>
+            <div class="canvas-frame canvas-sm">
+              <img id="step4CtxImg" alt="Selected Context patches" />
+              <canvas id="step4CtxHeat" class="overlay-canvas"></canvas>
+            </div>
+            <div class="fusion-box-foot" id="step4CtxFoot"></div>
+          </div>
+
+          <div class="fusion-op">→</div>
+
+          <div class="fusion-vit-box">
+            <div class="vit-seq" id="step4TokenSeq">
+              <span class="tok tok-cls">[CLS]</span>
+              <span class="tok tok-reg">4 reg</span>
+              <span class="tok tok-q">256 Query patches</span>
+              <span class="tok tok-c">256 Context patches + role_v2</span>
+            </div>
+            <div class="vit-body">
+              <div class="vit-title">12 Transformer Blocks</div>
+              <div class="vit-sub">DINOv3 ViT-S/16 · RoPE nhân đôi · EMA Weights (0.99)</div>
+              <div class="vit-meta" id="step4VitMeta"></div>
+            </div>
+            <div class="vit-out">
+              <span>[CLS] (384-D) → Linear Head → Softmax</span>
+            </div>
+          </div>
+        </div>
+
+        <p class="heatmap-note">
+          <b>Chú thích bản đồ nhiệt 16×16:</b> Đây là độ tương đồng cosine thật giữa vector đầu ra của từng patch (sau Block 12) với token <code>[CLS]</code> cuối cùng (vùng sáng/ấm = patch liên kết mạnh với biểu diễn phân loại <code>[CLS]</code>). Nhãn của ảnh Context <b>không bao giờ</b> đi vào mạng — mạng chỉ nhìn pixel ảnh.
+        </p>
+
+        <!-- Controlled Same-Weights Ablation -->
+        <div class="sub-card">
+          <div class="sub-card-head">
+            <h3>Kiểm chứng cục bộ trên CÙNG trọng số EMA v2: Ghép Context vs Bỏ Context</h3>
+            <span class="muted-small" id="step4DeltaBadge"></span>
+          </div>
+          <div class="ablation-grid" id="step4AblationGrid"></div>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- STEP 5: FINAL PREDICTION & 5-MODEL REAL CHECKPOINT COMPARISON    -->
+      <!-- ================================================================ -->
+      <section class="step-panel" data-step="5" id="panelStep5">
+        <div class="panel-header">
+          <div>
+            <span class="pill pill-emerald">BƯỚC 5 / 5 · KẾT QUẢ & ĐỐI CHỨNG</span>
+            <h2>Dự đoán Top-5 & So sánh trực tiếp 5 mô hình thật</h2>
+          </div>
+          <div class="header-stats" id="step5TimingBadge"></div>
+        </div>
+
+        <!-- Verdict Banner -->
+        <div class="verdict-banner" id="step5Verdict"></div>
+
+        <!-- Top-5 Distribution of v2 + Context Summary -->
+        <div class="step5-top-grid">
+          <div class="sub-card">
+            <div class="sub-card-head">
+              <h3>Phân phối xác suất Top-5 — Two-Stage Improved v2</h3>
+              <span class="muted-small" id="step5TruthLabel"></span>
+            </div>
+            <div class="prob-bars" id="step5Top5Bars"></div>
+          </div>
+
+          <div class="sub-card">
+            <div class="sub-card-head">
+              <h3>Cặp Query + Context v2 đã dùng</h3>
+            </div>
+            <div class="pair-preview" id="step5PairPreview"></div>
+          </div>
+        </div>
+
+        <!-- Live 5-Model Comparison Table -->
+        <div class="sub-card">
+          <div class="sub-card-head">
+            <h3>Bảng so sánh trực tiếp trên ảnh Query này (chạy thật từ các checkpoint đã khóa)</h3>
+            <span class="muted-small">Phân biệt rõ "Bỏ Context cùng weights v2" và "No-context train độc lập"</span>
+          </div>
+          <div class="table-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th>Mô hình</th>
+                  <th>Ảnh Context đã chọn</th>
+                  <th>Dự đoán Top-1</th>
+                  <th>Độ tin cậy</th>
+                  <th>Kết quả</th>
+                  <th>Thời gian</th>
+                </tr>
+              </thead>
+              <tbody id="step5CompareBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Full Dataset Benchmark Strip -->
+        <div class="sub-card benchmark-strip">
+          <div class="sub-card-head">
+            <h3 id="step5BenchTitle">Tổng hợp kết quả chuẩn trên toàn bộ tập Test độc lập</h3>
+            <span class="muted-small">Số liệu thực đo từ checkpoint khóa (không phải ước lượng)</span>
+          </div>
+          <div class="table-wrap">
+            <table class="compare-table bench-table">
+              <thead>
+                <tr>
+                  <th>Mô hình</th>
+                  <th>Test Acc</th>
+                  <th>Test mAcc</th>
+                  <th>Mean CE ↓</th>
+                  <th>Unique Contexts</th>
+                  <th>Same-Class Rate</th>
+                </tr>
+              </thead>
+              <tbody id="step5BenchBody"></tbody>
+            </table>
+          </div>
+          <div class="mcnemar-row" id="step5McNemar"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer Provenance Bar -->
+    <footer class="footer-bar" id="footerProvenance">
+      Đang xác minh nguồn gốc checkpoint…
+    </footer>
+  </div>
+
+  <!-- Full Benchmark & Provenance Modal -->
+  <div class="modal-backdrop hidden" id="benchModal">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3>Hồ sơ Benchmark Test & Xác minh Checkpoint (SHA-256)</h3>
+        <button class="btn btn-sm" id="btnCloseModal" type="button">✕ Đóng</button>
+      </div>
+      <div class="modal-body" id="benchModalBody"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -320,8 +320,12 @@ class TopKContextDataset(Dataset):
         device: torch.device | str = "cpu",
         batch_size: int = 128,
         top_k: int = 32,
+        retrieval_query_dataset: Dataset | None = None,
     ) -> None:
         self.query_dataset = query_dataset
+        self.retrieval_query_dataset = (
+            query_dataset if retrieval_query_dataset is None else retrieval_query_dataset
+        )
         self.candidate_dataset = candidate_dataset
         self.retriever = retriever
         self.top_k = max(1, top_k)
@@ -344,7 +348,7 @@ class TopKContextDataset(Dataset):
         encoder.eval()
 
         loader = DataLoader(
-            self.query_dataset,
+            self.retrieval_query_dataset,
             batch_size=batch_size,
             shuffle=False,
             num_workers=0,
